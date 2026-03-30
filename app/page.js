@@ -5,24 +5,142 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { 
-  Table, 
-  TableBody, 
-  TableCell, 
-  TableHead, 
-  TableHeader, 
-  TableRow 
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from '@/components/ui/table';
-import { 
-  Package, 
-  Layers, 
-  FileText, 
-  BookOpen, 
-  Loader2, 
+import {
+  Package,
+  Layers,
+  FileText,
+  BookOpen,
+  Loader2,
   Search,
   ExternalLink,
-  AlertCircle
+  AlertCircle,
+  FolderTree,
 } from 'lucide-react';
+
+// Normalize content URLs: remove query params & locale prefix
+const normalizeUrl = (url) => {
+  try {
+    const u = new URL(url);
+    u.search = '';
+    u.pathname = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?\//i, '/');
+    return u.toString();
+  } catch {
+    return url;
+  }
+};
+
+// Normalize sitemap URLs for duplicate checking
+const normalizeSitemapUrl = (url) => {
+  try {
+    const u = new URL(url);
+    u.search = '';
+    u.pathname = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?\//i, '/');
+    return u.toString();
+  } catch {
+    return url;
+  }
+};
+
+const getStatConfig = (platform = 'shopify') => {
+  if (platform === 'wordpress') {
+    return {
+      products: {
+        title: 'Products',
+        icon: Package,
+        color: 'text-blue-600',
+        bgColor: 'bg-blue-50',
+      },
+      collections: {
+        title: 'Collections / Categories',
+        icon: Layers,
+        color: 'text-green-600',
+        bgColor: 'bg-green-50',
+      },
+      blogs: {
+        title: 'Blogs / Posts / News',
+        icon: BookOpen,
+        color: 'text-purple-600',
+        bgColor: 'bg-purple-50',
+      },
+      pages: {
+        title: 'Pages',
+        icon: FileText,
+        color: 'text-orange-600',
+        bgColor: 'bg-orange-50',
+      },
+      other: {
+        title: 'Other',
+        icon: FolderTree,
+        color: 'text-slate-600',
+        bgColor: 'bg-slate-100',
+      },
+    };
+  }
+
+  // Shopify default labels
+  return {
+    products: {
+      title: 'Products',
+      icon: Package,
+      color: 'text-blue-600',
+      bgColor: 'bg-blue-50',
+    },
+    collections: {
+      title: 'Collections',
+      icon: Layers,
+      color: 'text-green-600',
+      bgColor: 'bg-green-50',
+    },
+    blogs: {
+      title: 'Blogs',
+      icon: BookOpen,
+      color: 'text-purple-600',
+      bgColor: 'bg-purple-50',
+    },
+    pages: {
+      title: 'Pages',
+      icon: FileText,
+      color: 'text-orange-600',
+      bgColor: 'bg-orange-50',
+    },
+    other: {
+      title: 'Other',
+      icon: FolderTree,
+      color: 'text-slate-600',
+      bgColor: 'bg-slate-100',
+    },
+  };
+};
+
+const getBadgeLabel = (type, platform = 'shopify') => {
+  if (platform === 'wordpress') {
+    if (type === 'collections') return 'collections / categories';
+    if (type === 'blogs') return 'blogs / posts / news';
+  }
+
+  if (platform === 'shopify') {
+    if (type === 'collections') return 'collections';
+    if (type === 'blogs') return 'blogs';
+  }
+
+  return type;
+};
+
+const getStatsGridClass = (count) => {
+  if (count === 1) return 'grid grid-cols-1 max-w-sm mx-auto';
+  if (count === 2) return 'grid grid-cols-1 md:grid-cols-2 max-w-3xl mx-auto';
+  if (count === 3) return 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 max-w-5xl mx-auto';
+  if (count === 4) return 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4';
+  return 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5';
+};
 
 const App = () => {
   const [url, setUrl] = useState('');
@@ -64,76 +182,100 @@ const App = () => {
     }
   };
 
-  const handleKeyPress = (e) => {
+  const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
       handleAnalyze();
     }
   };
 
+  const uniqueSitemaps = results?.sitemaps
+    ? Object.values(
+        results.sitemaps.reduce((acc, sitemap) => {
+          const normalizedKey = normalizeSitemapUrl(sitemap.url);
+
+          const uniqueCount = sitemap.urls
+            ? Array.from(new Set(sitemap.urls.map(normalizeUrl))).length
+            : (sitemap.count || 0);
+
+          const existing = acc[normalizedKey];
+
+          if (
+            !existing ||
+            uniqueCount > existing.count ||
+            (uniqueCount === existing.count && sitemap.url.length < existing.originalUrl.length)
+          ) {
+            acc[normalizedKey] = {
+              ...sitemap,
+              displayUrl: normalizedKey,
+              originalUrl: sitemap.url,
+              count: uniqueCount,
+            };
+          }
+
+          return acc;
+        }, {})
+      )
+    : [];
+
   const exportToJSON = () => {
     if (!results) return;
-    const dataStr = JSON.stringify(results, null, 2);
+
+    const exportData = {
+      ...results,
+      totalSitemaps: uniqueSitemaps.length,
+      sitemaps: uniqueSitemaps,
+    };
+
+    const dataStr = JSON.stringify(exportData, null, 2);
     const dataBlob = new Blob([dataStr], { type: 'application/json' });
-    const url = URL.createObjectURL(dataBlob);
+    const blobUrl = URL.createObjectURL(dataBlob);
     const link = document.createElement('a');
-    link.href = url;
+    link.href = blobUrl;
     link.download = 'sitemap-report.json';
     link.click();
+    URL.revokeObjectURL(blobUrl);
   };
 
   const exportToCSV = () => {
     if (!results) return;
-    
+
+    const platform = results?.platform || 'shopify';
+
     let csv = 'Type,Count\n';
     csv += `Products,${results.counts.products}\n`;
-    csv += `Collections,${results.counts.collections}\n`;
-    csv += `Blogs,${results.counts.blogs}\n`;
+    csv += `${platform === 'wordpress' ? 'Collections / Categories' : 'Collections'},${results.counts.collections}\n`;
+    csv += `${platform === 'wordpress' ? 'Blogs / Posts / News' : 'Blogs'},${results.counts.blogs}\n`;
     csv += `Pages,${results.counts.pages}\n`;
     csv += `Other,${results.counts.other}\n`;
     csv += '\nSitemap URL,Type,URL Count\n';
-    
-    results.sitemaps?.forEach(sitemap => {
-      csv += `"${sitemap.url}",${sitemap.type},${sitemap.count}\n`;
+
+    uniqueSitemaps.forEach((sitemap) => {
+      csv += `"${sitemap.displayUrl}",${getBadgeLabel(sitemap.type, platform)},${sitemap.count}\n`;
     });
 
     const dataBlob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(dataBlob);
+    const blobUrl = URL.createObjectURL(dataBlob);
     const link = document.createElement('a');
-    link.href = url;
+    link.href = blobUrl;
     link.download = 'sitemap-report.csv';
     link.click();
+    URL.revokeObjectURL(blobUrl);
   };
 
-  const stats = [
-    {
-      title: 'Products',
-      count: results?.counts?.products || 0,
-      icon: Package,
-      color: 'text-blue-600',
-      bgColor: 'bg-blue-50',
-    },
-    {
-      title: 'Collections',
-      count: results?.counts?.collections || 0,
-      icon: Layers,
-      color: 'text-green-600',
-      bgColor: 'bg-green-50',
-    },
-    {
-      title: 'Blogs',
-      count: results?.counts?.blogs || 0,
-      icon: BookOpen,
-      color: 'text-purple-600',
-      bgColor: 'bg-purple-50',
-    },
-    {
-      title: 'Pages',
-      count: results?.counts?.pages || 0,
-      icon: FileText,
-      color: 'text-orange-600',
-      bgColor: 'bg-orange-50',
-    },
-  ];
+  const statConfig = getStatConfig(results?.platform);
+
+  const stats = Object.entries(results?.counts || {})
+    .map(([key, count]) => {
+      const config = statConfig[key];
+      if (!config) return null;
+
+      return {
+        key,
+        count: count || 0,
+        ...config,
+      };
+    })
+    .filter((stat) => stat && stat.count > 0);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
@@ -143,12 +285,12 @@ const App = () => {
           <div className="flex items-center justify-center mb-4">
             <Search className="w-12 h-12 text-primary" />
           </div>
-          <h1 className="text-5xl font-bold text-slate-900 mb-4">
+
+          <h1 class="Polaris-Heading text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-primary to-indigo-600 mb-2">
             Sitemap Explorer
           </h1>
-          <p className="text-xl text-slate-600 max-w-2xl mx-auto">
-            Discover the content structure of any website by analyzing their sitemap.xml
-          </p>
+
+         <p class="Polaris-TextStyle text-sm md:text-base text-slate-700 mt-1 mx-auto">Discover, analyze, and manage your Shopify store’s sitemap in one place <span class="Polaris-TextStyle--variationStrong text-indigo-600 font-semibold">quickly generate clear, actionable reports</span>.</p>
         </div>
 
         {/* Input Section */}
@@ -166,7 +308,7 @@ const App = () => {
                 placeholder="https://www.example.com"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                onKeyPress={handleKeyPress}
+                onKeyDown={handleKeyDown}
                 className="text-lg"
                 disabled={loading}
               />
@@ -200,31 +342,36 @@ const App = () => {
         {/* Results */}
         {results && (
           <div className="space-y-8">
-            {/* Stats Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              {stats.map((stat) => {
-                const Icon = stat.icon;
-                return (
-                  <Card key={stat.title} className="shadow-md hover:shadow-lg transition-shadow">
-                    <CardContent className="pt-6">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-medium text-muted-foreground">
-                            {stat.title}
-                          </p>
-                          <h3 className="text-4xl font-bold text-slate-900 mt-2">
-                            {stat.count.toLocaleString()}
-                          </h3>
+            {/* Dynamic Stats Cards */}
+            {stats.length > 0 && (
+              <div className={`${getStatsGridClass(stats.length)} gap-6`}>
+                {stats.map((stat) => {
+                  const Icon = stat.icon;
+                  return (
+                    <Card
+                      key={stat.key}
+                      className="shadow-md hover:shadow-xl transition-all duration-300 border-0 bg-white"
+                    >
+                      <CardContent className="pt-6">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-muted-foreground">
+                              {stat.title}
+                            </p>
+                            <h3 className="text-4xl font-bold text-slate-900 mt-2">
+                              {stat.count.toLocaleString()}
+                            </h3>
+                          </div>
+                          <div className={`${stat.bgColor} p-3 rounded-xl shrink-0`}>
+                            <Icon className={`w-8 h-8 ${stat.color}`} />
+                          </div>
                         </div>
-                        <div className={`${stat.bgColor} p-3 rounded-lg`}>
-                          <Icon className={`w-8 h-8 ${stat.color}`} />
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Export Buttons */}
             <div className="flex gap-3 justify-end">
@@ -241,7 +388,7 @@ const App = () => {
               <CardHeader>
                 <CardTitle>Sitemap Details</CardTitle>
                 <CardDescription>
-                  Total Sitemaps Found: {results.totalSitemaps}
+                  Total Sitemaps Found: {uniqueSitemaps.length}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -256,22 +403,22 @@ const App = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {results.sitemaps?.map((sitemap, index) => (
-                        <TableRow key={index}>
+                      {uniqueSitemaps.map((sitemap, index) => (
+                        <TableRow key={sitemap.displayUrl || index}>
                           <TableCell className="font-mono text-sm max-w-md truncate">
-                            {sitemap.url}
+                            {sitemap.displayUrl}
                           </TableCell>
                           <TableCell>
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary capitalize">
-                              {sitemap.type}
+                              {getBadgeLabel(sitemap.type, results?.platform)}
                             </span>
                           </TableCell>
                           <TableCell className="text-right font-semibold">
-                            {sitemap.count?.toLocaleString() || 0}
+                            {(sitemap.count || 0).toLocaleString()}
                           </TableCell>
                           <TableCell>
                             <a
-                              href={sitemap.url}
+                              href={sitemap.originalUrl || sitemap.displayUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-primary hover:text-primary/80"
